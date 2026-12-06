@@ -1,7 +1,8 @@
 import argparse
 import os
 
-from ai_client import APISettings
+BASE_URL = "https://copa.codyssey.kr/v1"
+MODEL = "gemini-3.1-flash-lite"
 
 
 def parse_args(argv=None):
@@ -11,19 +12,19 @@ def parse_args(argv=None):
     parser.add_argument("command", choices=("commit", "pr"))
     parser.add_argument(
         "--model",
-        default=APISettings.model,
-        help=f"모델 ID (기본: {APISettings.model})",
+        default=MODEL,
+        help=f"모델 ID (기본: {MODEL})",
     )
     parser.add_argument(
         "--temperature",
         type=float,
-        default=APISettings.temperature,
+        default=0.2,
         help="생성 다양성 (0~2, 기본: 0.2)",
     )
     parser.add_argument(
         "--max-tokens",
         type=int,
-        default=APISettings.max_tokens,
+        default=1024,
         help="출력 토큰 한도 (기본: 1024)",
     )
     parser.add_argument(
@@ -31,7 +32,7 @@ def parse_args(argv=None):
     )
     parser.add_argument(
         "--base-url",
-        default=os.getenv("OPENAI_BASE_URL", APISettings.base_url),
+        default=os.getenv("OPENAI_BASE_URL", BASE_URL),
         help="API 기본 주소 (/v1 포함)",
     )
     args = parser.parse_args(argv)

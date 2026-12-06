@@ -119,15 +119,15 @@ budget.py의 expense 함수에 음수 입력 방지 로직 추가
 | [cli.py](cli.py) | 명령행 인자와 결과 출력 |
 | [git_changes.py](git_changes.py) | 스테이징된 파일 목록과 diff 수집 |
 | [service.py](service.py) | 프롬프트 읽기, 마스킹, 생성 결과 검증과 재생성 |
-| [ai_client.py](ai_client.py) | API 설정, HTTP 요청과 응답 처리 |
+| [ai_client.py](ai_client.py) | HTTP 요청과 응답 처리 |
 | [prompts/commit.txt](prompts/commit.txt), [prompts/pr.txt](prompts/pr.txt) | 명령별 작성 지침 |
 
-프롬프트는 각 텍스트 파일에서 수정한다. 서비스는 API 설정과 진행 메시지를 받을 함수를 전달받는다.
+프롬프트는 각 텍스트 파일에서 수정한다.
 
 ## 테스트
 
 ```sh
-python3 -m unittest -v
+python3 -m unittest discover -s tests -v
 ```
 
 Git 변경 수집, API 요청과 오류 처리, 출력 형식, 재생성 횟수, 마스킹을 검증한다. 테스트는 임시 Git 저장소와 모의 API 응답을 사용한다.

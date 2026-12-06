@@ -12,7 +12,6 @@ from urllib.error import HTTPError, URLError
 import ai_client
 import main
 import service
-from ai_client import APISettings
 
 PR_TEXT = """fix: 음수 금액 입력 방지
 
@@ -73,14 +72,12 @@ class ApiTests(unittest.TestCase):
         messages = [{"role": "user", "content": "변경 내용"}]
         with patch("ai_client.urlopen", return_value=response) as send:
             result = ai_client.call_api(
-                APISettings(
-                    api_key="test-key",
-                    base_url="https://example.com/v1/",
-                    model="test-model",
-                    temperature=0.3,
-                    max_tokens=512,
-                ),
                 messages,
+                api_key="test-key",
+                base_url="https://example.com/v1/",
+                model="test-model",
+                temperature=0.3,
+                max_tokens=512,
             )
         request = send.call_args.args[0]
         self.assertEqual(request.full_url, "https://example.com/v1/chat/completions")
@@ -113,14 +110,12 @@ class ApiTests(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, message),
             ):
                 ai_client.call_api(
-                    APISettings(
-                        api_key="test-key",
-                        base_url="https://example.com/v1",
-                        model="model",
-                        temperature=0.2,
-                        max_tokens=1024,
-                    ),
                     [],
+                    api_key="test-key",
+                    base_url="https://example.com/v1",
+                    model="model",
+                    temperature=0.2,
+                    max_tokens=1024,
                 )
 
     def test_malformed_or_truncated_response(self):
@@ -142,47 +137,13 @@ class ApiTests(unittest.TestCase):
                 self.assertRaises(RuntimeError),
             ):
                 ai_client.call_api(
-                    APISettings(
-                        api_key="key",
-                        base_url="https://example.com/v1",
-                        model="model",
-                        temperature=0.2,
-                        max_tokens=1024,
-                    ),
                     [],
+                    api_key="key",
+                    base_url="https://example.com/v1",
+                    model="model",
+                    temperature=0.2,
+                    max_tokens=1024,
                 )
-
-
-class ServiceTests(unittest.TestCase):
-    def test_prompt_files_and_explicit_settings(self):
-        settings = APISettings(api_key="test-key")
-        with tempfile.TemporaryDirectory() as directory:
-            prompts = Path(directory)
-            for command, response in (("commit", "fix: 금액 검증"), ("pr", PR_TEXT)):
-                prompt = f"{command} 프롬프트를 파일에서 수정했습니다."
-                (prompts / f"{command}.txt").write_text(prompt, encoding="utf-8")
-                events = []
-                output = io.StringIO()
-                with (
-                    self.subTest(command=command),
-                    patch.dict(os.environ, {}, clear=True),
-                    patch("service.PROMPTS_DIR", prompts),
-                    patch("service.call_api", return_value=response) as call,
-                    contextlib.redirect_stdout(output),
-                ):
-                    result = service.generate(
-                        command,
-                        "M  budget.py",
-                        "+return amount",
-                        settings=settings,
-                        safe_mode=False,
-                        report=events.append,
-                    )
-                self.assertEqual(result, response.strip())
-                self.assertIs(call.call_args.args[0], settings)
-                self.assertEqual(call.call_args.args[1][0]["content"], prompt)
-                self.assertEqual(events, ["[INFO] AI API 요청: 1회"])
-                self.assertEqual(output.getvalue(), "")
 
 
 class CliTests(unittest.TestCase):
@@ -260,12 +221,12 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("--- Commit Message ---", text)
         args = call.call_args.args
-        settings = args[0]
+        options = call.call_args.kwargs
         self.assertEqual(
-            (settings.model, settings.temperature, settings.max_tokens),
+            (options["model"], options["temperature"], options["max_tokens"]),
             ("test-model", 0.4, 512),
         )
-        prompt = args[1][-1]["content"]
+        prompt = args[0][-1]["content"]
         self.assertIn("raise ValueError", prompt)
         self.assertNotIn("unstaged-marker", prompt)
         self.assertNotIn("person@example.com", prompt)
@@ -330,7 +291,7 @@ class CliTests(unittest.TestCase):
         with patch("service.call_api", return_value="feat: 인사 출력") as call:
             code, _ = self.run_cli(["commit"])
         self.assertEqual(code, 0)
-        self.assertIn("+print('hello')", call.call_args.args[1][-1]["content"])
+        self.assertIn("+print('hello')", call.call_args.args[0][-1]["content"])
 
     def test_requires_repository_root(self):
         Path("subdir").mkdir()

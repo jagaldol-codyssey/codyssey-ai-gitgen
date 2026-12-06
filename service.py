@@ -7,24 +7,42 @@ PROMPTS_DIR = Path(__file__).parent / "prompts"
 SECTIONS = ("Why", "What", "How to Test")
 
 
-def generate(command, status, diff, *, settings, safe_mode, report):
+def generate(
+    command,
+    status,
+    diff,
+    *,
+    api_key,
+    base_url,
+    model,
+    temperature,
+    max_tokens,
+    safe_mode,
+):
     rules = (PROMPTS_DIR / f"{command}.txt").read_text(encoding="utf-8").strip()
     context = f"git status (스테이징된 파일):\n{status}\n\ngit diff --cached:\n{diff}"
     if safe_mode:
-        context = mask_sensitive(context, settings.api_key)
+        context = mask_sensitive(context, api_key)
     messages = [
         {"role": "system", "content": rules},
         {"role": "user", "content": context},
     ]
     for attempt in range(2):
-        report(f"[INFO] AI API 요청: {attempt + 1}회")
-        result = call_api(settings, messages)
+        print(f"[INFO] AI API 요청: {attempt + 1}회")
+        result = call_api(
+            messages,
+            api_key=api_key,
+            base_url=base_url,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
         try:
             return validate_output(command, result)
         except ValueError as error:
             if attempt == 1:
                 raise RuntimeError(f"생성 결과 형식 오류: {error}") from error
-            report(f"[INFO] 형식 수정 요청: {error}")
+            print(f"[INFO] 형식 수정 요청: {error}")
             messages.extend(
                 [
                     {"role": "assistant", "content": result},

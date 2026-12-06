@@ -1,32 +1,22 @@
 import json
-from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
-@dataclass(frozen=True)
-class APISettings:
-    api_key: str
-    base_url: str = "https://copa.codyssey.kr/v1"
-    model: str = "gemini-3.1-flash-lite"
-    temperature: float = 0.2
-    max_tokens: int = 1024
-
-
-def call_api(settings, messages):
+def call_api(messages, *, api_key, base_url, model, temperature, max_tokens):
     data = json.dumps(
         {
-            "model": settings.model,
-            "temperature": settings.temperature,
-            "max_tokens": settings.max_tokens,
+            "model": model,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
             "messages": messages,
         }
     ).encode("utf-8")
     request = Request(
-        settings.base_url.rstrip("/") + "/chat/completions",
+        base_url.rstrip("/") + "/chat/completions",
         data=data,
         headers={
-            "Authorization": f"Bearer {settings.api_key}",
+            "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         },
     )

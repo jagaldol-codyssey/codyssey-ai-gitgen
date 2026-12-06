@@ -1,10 +1,11 @@
 # Git 커밋 메시지·PR 초안 생성기
 
-스테이징된 코드 변경을 Codyssey AI API로 보내 커밋 메시지와 PR 초안을 생성하는 Python CLI다.
+스테이징된 Git 변경으로 커밋 메시지와 PR 초안을 생성하는 Python CLI.
 
 ## 설정
 
-Python 3.10 이상과 Git이 필요하다. 외부 Python 패키지는 사용하지 않는다.
+- 필요 환경: Python 3.10 이상, Git
+- API: `https://copa.codyssey.kr/v1/chat/completions`
 
 ```sh
 git clone https://github.com/jagaldol-codyssey/codyssey-ai-gitgen.git
@@ -12,7 +13,9 @@ cd codyssey-ai-gitgen
 cp -n .env.example .env
 ```
 
-[Codyssey API 콘솔](https://usr.codyssey.kr/public-api-console)에서 발급한 OpenAI 호환 키를 `.env`의 `OPENAI_API_KEY`에 입력한다. 다음 명령으로 현재 터미널의 환경변수에 적용한다.
+1. [Codyssey API 콘솔](https://usr.codyssey.kr/public-api-console)에서 OpenAI 호환 키 발급
+2. `.env`의 `OPENAI_API_KEY`에 키 입력
+3. 환경변수 불러오기
 
 ```sh
 set -a
@@ -20,21 +23,11 @@ set -a
 set +a
 ```
 
-| 설정 | 기본값 |
-| --- | --- |
-| API Base URL | `https://copa.codyssey.kr/v1` |
-| 요청 경로 | `POST /chat/completions` |
-| 모델 | `gemini-3.1-flash-lite` |
-| temperature | `0.2` |
-| max_tokens | `1024` |
-
-API 주소는 `OPENAI_BASE_URL` 환경변수 또는 `--base-url`로 바꿀 수 있다. 주소에는 `/v1`까지 포함한다.
-
 ## 실행
 
-Git 저장소 루트에서 실행한다. 수정한 파일을 `git add`로 선택하면 `git diff --cached`에 포함된 변경을 요약한다. 새 파일도 먼저 `git add`해야 한다.
-
-예를 들어 `main.py`를 수정했다면:
+- 실행 위치: Git 저장소 루트
+- 입력: `git add`로 선택한 변경 (`git diff --cached`)
+- 예시: `main.py` 수정 후 실행
 
 ```sh
 git add main.py
@@ -43,22 +36,31 @@ python3 main.py commit --safe-mode
 python3 main.py pr --safe-mode
 ```
 
-- `commit`: 커밋 제목 한 줄을 생성한다. 50자 이내를 요청하고 최대 72자를 검사한다.
-- `pr`: 최대 80자의 제목과 `Why`, `What`, `How to Test` 본문을 생성한다. 각 섹션에 내용이 있는 불릿이 한 개 이상 있어야 한다.
-- 스테이징된 변경이 없으면 API를 호출하지 않고 종료한다.
+| 명령 | 출력 |
+| --- | --- |
+| `commit` | 커밋 제목 1줄 — 50자 이내 권장, 최대 72자 |
+| `pr` | 제목 최대 80자 + `Why` / `What` / `How to Test` 본문, 섹션별 불릿 1개 이상 |
 
-결과를 검토한 뒤 커밋 메시지나 PR 작성란에 복사한다.
+- 스테이징된 변경이 없으면 종료
+- 형식 오류 시 한 번 재생성 — 실행당 최대 2회 요청
+- 생성 결과를 검토한 뒤 커밋 메시지·PR 작성란에 복사
+
+### 옵션
+
+| 옵션 | 용도 | 기본값 |
+| --- | --- | --- |
+| `--model` | 모델 ID | `gemini-3.1-flash-lite` |
+| `--temperature` | 생성 다양성 (0~2) | `0.2` |
+| `--max-tokens` | 출력 토큰 한도 | `1024` |
+| `--safe-mode` | API 키·이메일 마스킹 | 꺼짐 |
+| `--base-url` | API 주소 (`/v1` 포함) | `OPENAI_BASE_URL` 또는 `https://copa.codyssey.kr/v1` |
 
 ```sh
 python3 main.py pr --model gemini-3.1-flash-lite --temperature 0.3 --max-tokens 1500 --safe-mode
 python3 main.py --help
 ```
 
-`temperature`는 생성의 다양성, `max-tokens`는 출력 토큰 한도를 조절한다. 제목 길이와 본문 형식은 코드에서 검사하며, 형식이 맞지 않으면 한 번 더 생성을 요청한다. 실행당 API 요청은 최대 두 번이다.
-
-### 모델
-
-2026-12-06 Codyssey의 `GET /v1/models`에서 확인한 모델 ID다. `--model`에 지정할 수 있다.
+### 코디세이 호환 모델 (2026-12-06 기준)
 
 | 제공자 | 모델 ID |
 | --- | --- |
@@ -68,19 +70,17 @@ python3 main.py --help
 
 ### 안전 모드
 
-`--safe-mode`는 전송할 파일 목록과 diff에서 현재 API 키, `sk-`로 시작하는 키, 이메일 주소를 `[REDACTED]`로 바꾼다. `.env`는 Git에서 제외한다. 전송 전 `git diff --cached`로 내용을 확인한다.
+- `--safe-mode`: 파일 목록과 diff의 현재 API 키, `sk-` 형식 키, 이메일을 `[REDACTED]`로 마스킹
+- `.env`: Git 업로드 제외
+- 전송 전 `git diff --cached`로 변경 내용 확인
 
 ## 출력 예시
 
-`budget.py`의 `expense` 함수에 음수 입력을 거부하는 조건을 추가한 변경으로 생성한 결과다.
+변경 내용: `budget.py`의 `expense` 함수에 음수 입력 검증 추가.
 
 ### commit
 
 ```text
-[INFO] 스테이징된 변경:
-M  budget.py
-[INFO] AI API 요청: 1회
-
 --- Commit Message ---
 feat: budget.py에 음수 금액 입력 시 예외 처리 추가
 ----------------------
@@ -89,10 +89,6 @@ feat: budget.py에 음수 금액 입력 시 예외 처리 추가
 ### pr
 
 ```text
-[INFO] 스테이징된 변경:
-M  budget.py
-[INFO] AI API 요청: 1회
-
 --- PR Title ---
 budget.py의 expense 함수에 음수 입력 방지 로직 추가
 
@@ -111,7 +107,7 @@ budget.py의 expense 함수에 음수 입력 방지 로직 추가
 
 ## 코드 구조
 
-`main.py`에서 인자 읽기 → Git 변경 수집 → 초안 생성 → 결과 출력 순서로 실행한다.
+실행 흐름: 인자 읽기 → Git 변경 수집 → 초안 생성 → 결과 출력
 
 | 파일 | 역할 |
 | --- | --- |
@@ -120,9 +116,7 @@ budget.py의 expense 함수에 음수 입력 방지 로직 추가
 | [git_changes.py](git_changes.py) | 스테이징된 파일 목록과 diff 수집 |
 | [service.py](service.py) | 프롬프트 읽기, 마스킹, 생성 결과 검증과 재생성 |
 | [ai_client.py](ai_client.py) | HTTP 요청과 응답 처리 |
-| [prompts/commit.txt](prompts/commit.txt), [prompts/pr.txt](prompts/pr.txt) | 명령별 작성 지침 |
-
-프롬프트는 각 텍스트 파일에서 수정한다.
+| [prompts/commit.txt](prompts/commit.txt), [prompts/pr.txt](prompts/pr.txt) | 명령별 프롬프트 |
 
 ## 테스트
 
@@ -130,6 +124,5 @@ budget.py의 expense 함수에 음수 입력 방지 로직 추가
 python3 -m unittest discover -s tests -v
 ```
 
-Git 변경 수집, API 요청과 오류 처리, 출력 형식, 재생성 횟수, 마스킹을 검증한다. 테스트는 임시 Git 저장소와 모의 API 응답을 사용한다.
-
-미션 요구사항은 [MISSION.md](MISSION.md)에 있다.
+- 테스트 파일: [tests/test_main.py](tests/test_main.py)
+- 검증 항목: Git 변경 수집, API 오류, 출력 형식, 재생성, 마스킹

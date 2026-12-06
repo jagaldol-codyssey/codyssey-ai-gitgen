@@ -9,7 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
+import ai_client
 import main
+import service
+from ai_client import APISettings
 
 PR_TEXT = """fix: 음수 금액 입력 방지
 
@@ -27,15 +30,15 @@ PR_TEXT = """fix: 음수 금액 입력 방지
 class OutputTests(unittest.TestCase):
     def test_commit_title_and_length(self):
         self.assertEqual(
-            main.validate_output("commit", "fix: 금액 검증\n"), "fix: 금액 검증"
+            service.validate_output("commit", "fix: 금액 검증\n"), "fix: 금액 검증"
         )
-        self.assertEqual(main.validate_output("commit", "가" * 72), "가" * 72)
+        self.assertEqual(service.validate_output("commit", "가" * 72), "가" * 72)
         for text in ("", "가" * 73, "제목\n본문"):
             with self.subTest(text=text), self.assertRaises(ValueError):
-                main.validate_output("commit", text)
+                service.validate_output("commit", text)
 
     def test_pr_sections_and_bullets(self):
-        self.assertEqual(main.validate_output("pr", PR_TEXT), PR_TEXT.strip())
+        self.assertEqual(service.validate_output("pr", PR_TEXT), PR_TEXT.strip())
         invalid = [
             PR_TEXT.replace("fix: 음수 금액 입력 방지", "가" * 81),
             PR_TEXT.replace("## Why", "## Background"),
@@ -45,17 +48,17 @@ class OutputTests(unittest.TestCase):
         ]
         for text in invalid:
             with self.subTest(text=text), self.assertRaises(ValueError):
-                main.validate_output("pr", text)
+                service.validate_output("pr", text)
 
     def test_safe_mode_masks_key_and_email(self):
         text = 'key="sk-cody-live-fake123" email="person@example.com" token="private-test-key"'
-        masked = main.mask_sensitive(text, "private-test-key")
+        masked = service.mask_sensitive(text, "private-test-key")
         self.assertNotIn("sk-cody-live-fake123", masked)
         self.assertNotIn("person@example.com", masked)
         self.assertNotIn("private-test-key", masked)
         self.assertIn("[REDACTED]", masked)
         self.assertEqual(
-            main.mask_sensitive("return amount + 1", ""), "return amount + 1"
+            service.mask_sensitive("return amount + 1", ""), "return amount + 1"
         )
 
 
@@ -68,9 +71,16 @@ class ApiTests(unittest.TestCase):
         }
         response = io.BytesIO(json.dumps(payload).encode())
         messages = [{"role": "user", "content": "변경 내용"}]
-        with patch("main.urlopen", return_value=response) as send:
-            result = main.call_api(
-                "https://example.com/v1/", "test-key", "test-model", 0.3, 512, messages
+        with patch("ai_client.urlopen", return_value=response) as send:
+            result = ai_client.call_api(
+                APISettings(
+                    api_key="test-key",
+                    base_url="https://example.com/v1/",
+                    model="test-model",
+                    temperature=0.3,
+                    max_tokens=512,
+                ),
+                messages,
             )
         request = send.call_args.args[0]
         self.assertEqual(request.full_url, "https://example.com/v1/chat/completions")
@@ -99,11 +109,18 @@ class ApiTests(unittest.TestCase):
         for error, message in errors:
             with (
                 self.subTest(error=error),
-                patch("main.urlopen", side_effect=error),
+                patch("ai_client.urlopen", side_effect=error),
                 self.assertRaisesRegex(RuntimeError, message),
             ):
-                main.call_api(
-                    "https://example.com/v1", "test-key", "model", 0.2, 1024, []
+                ai_client.call_api(
+                    APISettings(
+                        api_key="test-key",
+                        base_url="https://example.com/v1",
+                        model="model",
+                        temperature=0.2,
+                        max_tokens=1024,
+                    ),
+                    [],
                 )
 
     def test_malformed_or_truncated_response(self):
@@ -121,10 +138,51 @@ class ApiTests(unittest.TestCase):
         for body in responses:
             with (
                 self.subTest(body=body),
-                patch("main.urlopen", return_value=io.BytesIO(body)),
+                patch("ai_client.urlopen", return_value=io.BytesIO(body)),
                 self.assertRaises(RuntimeError),
             ):
-                main.call_api("https://example.com/v1", "key", "model", 0.2, 1024, [])
+                ai_client.call_api(
+                    APISettings(
+                        api_key="key",
+                        base_url="https://example.com/v1",
+                        model="model",
+                        temperature=0.2,
+                        max_tokens=1024,
+                    ),
+                    [],
+                )
+
+
+class ServiceTests(unittest.TestCase):
+    def test_prompt_files_and_explicit_settings(self):
+        settings = APISettings(api_key="test-key")
+        with tempfile.TemporaryDirectory() as directory:
+            prompts = Path(directory)
+            for command, response in (("commit", "fix: 금액 검증"), ("pr", PR_TEXT)):
+                prompt = f"{command} 프롬프트를 파일에서 수정했습니다."
+                (prompts / f"{command}.txt").write_text(prompt, encoding="utf-8")
+                events = []
+                output = io.StringIO()
+                with (
+                    self.subTest(command=command),
+                    patch.dict(os.environ, {}, clear=True),
+                    patch("service.PROMPTS_DIR", prompts),
+                    patch("service.call_api", return_value=response) as call,
+                    contextlib.redirect_stdout(output),
+                ):
+                    result = service.generate(
+                        command,
+                        "M  budget.py",
+                        "+return amount",
+                        settings=settings,
+                        safe_mode=False,
+                        report=events.append,
+                    )
+                self.assertEqual(result, response.strip())
+                self.assertIs(call.call_args.args[0], settings)
+                self.assertEqual(call.call_args.args[1][0]["content"], prompt)
+                self.assertEqual(events, ["[INFO] AI API 요청: 1회"])
+                self.assertEqual(output.getvalue(), "")
 
 
 class CliTests(unittest.TestCase):
@@ -163,7 +221,7 @@ class CliTests(unittest.TestCase):
         return code, output.getvalue()
 
     def test_clean_repo_does_not_call_api(self):
-        with patch("main.call_api") as call:
+        with patch("service.call_api") as call:
             code, text = self.run_cli(["commit"], key="")
         self.assertEqual(code, 0)
         self.assertIn("변경 사항이 없습니다", text)
@@ -172,7 +230,7 @@ class CliTests(unittest.TestCase):
     def test_unstaged_changes_need_git_add(self):
         Path("budget.py").write_text("changed\n")
         Path("new.py").write_text("new\n")
-        with patch("main.call_api") as call:
+        with patch("service.call_api") as call:
             code, text = self.run_cli(["commit"])
         self.assertEqual(code, 0)
         self.assertIn("git add", text)
@@ -186,7 +244,7 @@ class CliTests(unittest.TestCase):
         with Path("budget.py").open("a") as file:
             file.write("# unstaged-marker\n")
         before = self.git("status", "--porcelain")
-        with patch("main.call_api", return_value="fix: 음수 금액 입력 방지") as call:
+        with patch("service.call_api", return_value="fix: 음수 금액 입력 방지") as call:
             code, text = self.run_cli(
                 [
                     "commit",
@@ -202,8 +260,12 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("--- Commit Message ---", text)
         args = call.call_args.args
-        self.assertEqual(args[2:5], ("test-model", 0.4, 512))
-        prompt = args[5][-1]["content"]
+        settings = args[0]
+        self.assertEqual(
+            (settings.model, settings.temperature, settings.max_tokens),
+            ("test-model", 0.4, 512),
+        )
+        prompt = args[1][-1]["content"]
         self.assertIn("raise ValueError", prompt)
         self.assertNotIn("unstaged-marker", prompt)
         self.assertNotIn("person@example.com", prompt)
@@ -213,7 +275,7 @@ class CliTests(unittest.TestCase):
 
     def test_pr_output(self):
         self.stage_change()
-        with patch("main.call_api", return_value=PR_TEXT):
+        with patch("service.call_api", return_value=PR_TEXT):
             code, text = self.run_cli(["pr"])
         self.assertEqual(code, 0)
         for part in (
@@ -227,7 +289,9 @@ class CliTests(unittest.TestCase):
 
     def test_invalid_format_is_regenerated_once(self):
         self.stage_change()
-        with patch("main.call_api", side_effect=["가" * 73, "fix: 금액 검증"]) as call:
+        with patch(
+            "service.call_api", side_effect=["가" * 73, "fix: 금액 검증"]
+        ) as call:
             code, text = self.run_cli(["commit"])
         self.assertEqual(code, 0)
         self.assertEqual(call.call_count, 2)
@@ -235,7 +299,7 @@ class CliTests(unittest.TestCase):
 
     def test_repeated_invalid_format_fails(self):
         self.stage_change()
-        with patch("main.call_api", return_value="제목\n본문") as call:
+        with patch("service.call_api", return_value="제목\n본문") as call:
             code, text = self.run_cli(["commit"])
         self.assertEqual(code, 1)
         self.assertEqual(call.call_count, 2)
@@ -244,12 +308,14 @@ class CliTests(unittest.TestCase):
 
     def test_missing_key_and_network_failure(self):
         self.stage_change()
-        with patch("main.call_api") as call:
+        with patch("service.call_api") as call:
             code, text = self.run_cli(["commit"], key="")
         self.assertEqual(code, 1)
         self.assertIn("OPENAI_API_KEY", text)
         call.assert_not_called()
-        with patch("main.call_api", side_effect=RuntimeError("API 연결 실패")) as call:
+        with patch(
+            "service.call_api", side_effect=RuntimeError("API 연결 실패")
+        ) as call:
             code, text = self.run_cli(["commit"])
         self.assertEqual(code, 1)
         self.assertIn("API 연결 실패", text)
@@ -261,15 +327,15 @@ class CliTests(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         Path("new.py").write_text("print('hello')\n")
         self.git("add", "new.py")
-        with patch("main.call_api", return_value="feat: 인사 출력") as call:
+        with patch("service.call_api", return_value="feat: 인사 출력") as call:
             code, _ = self.run_cli(["commit"])
         self.assertEqual(code, 0)
-        self.assertIn("+print('hello')", call.call_args.args[5][-1]["content"])
+        self.assertIn("+print('hello')", call.call_args.args[1][-1]["content"])
 
     def test_requires_repository_root(self):
         Path("subdir").mkdir()
         os.chdir("subdir")
-        with patch("main.call_api") as call:
+        with patch("service.call_api") as call:
             code, text = self.run_cli(["commit"])
         self.assertEqual(code, 1)
         self.assertIn("루트", text)

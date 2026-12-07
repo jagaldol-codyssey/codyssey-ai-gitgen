@@ -126,3 +126,28 @@ python3 -m unittest discover -s tests -v
 
 - 테스트 파일: [tests/test_main.py](tests/test_main.py)
 - 검증 항목: Git 변경 수집, API 오류, 출력 형식, 재생성, 마스킹
+
+## Temperature
+
+다음 토큰의 점수(logit)를 temperature로 나눈 뒤 softmax로 확률을 계산한다.
+
+$$
+P_i(T) = \frac{\exp(z_i / T)}{\sum_j \exp(z_j / T)}
+$$
+
+- $z_i$: 후보 토큰 $i$의 logit
+- $T > 0$: temperature
+- $P_i(T)$: 토큰 $i$의 선택 확률
+
+logit이 `[2, 1, 0]`일 때:
+
+| Temperature | A | B | C |
+| --- | ---: | ---: | ---: |
+| 0.5 | 86.7% | 11.7% | 1.6% |
+| 1.0 | 66.5% | 24.5% | 9.0% |
+| 2.0 | 50.6% | 30.7% | 18.6% |
+
+- 낮을수록 높은 점수의 토큰에 확률 집중
+- 높을수록 후보 간 확률 차이가 줄어 다양한 토큰 선택
+- 토큰의 점수 순위는 유지
+- `T=0`은 수식에 직접 대입할 수 없으며, 일반적으로 최고 점수의 토큰을 선택
